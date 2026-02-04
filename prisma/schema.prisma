@@ -1,0 +1,259 @@
+// This is your Prisma schema file
+// Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum Role {
+  USER
+  VET
+  ADMIN
+}
+
+enum Species {
+  BOVINO
+  PORCINO
+  CAPRINO
+  OVINO
+  EQUINO
+  CANINO
+  FELINO
+  OTRO
+}
+
+enum Gender {
+  MACHO
+  HEMBRA
+}
+
+enum Priority {
+  BAJA
+  MEDIA
+  ALTA
+  EMERGENCIA
+}
+
+enum ConsultationStatus {
+  PENDIENTE
+  ASIGNADA
+  EN_PROCESO
+  RESUELTA
+  CANCELADA
+}
+
+enum LocationPrecision {
+  GPS_EXACTO // Captured by device GPS sensor
+  APROXIMADO // Network-based approximation
+  MANUAL // User manually placed marker
+  REFERENCIA // Text-only description
+}
+
+enum ZoneType {
+  URBANA
+  RURAL
+  PUEBLO
+  REMOTA
+}
+
+enum EventType {
+  VACUNACION
+  DESPARASITACION
+  MONTA
+  PARTO
+  ENFERMEDAD
+  TRATAMIENTO
+  NOTA
+}
+
+// ============================================
+// AUTHENTICATION MODELS (Better Auth)
+// ============================================
+
+model User {
+  id            String   @id @default(cuid())
+  email         String?  @unique
+  emailVerified Boolean  @default(false)
+  name          String?
+  phone         String?  @unique
+  role          Role     @default(USER)
+  image         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  sessions      Session[]
+  accounts      Account[]
+  animals       Animal[]
+  consultations Consultation[] @relation("OwnerConsultations")
+  vetJobs       Consultation[] @relation("VetConsultations")
+
+  @@index([email])
+  @@index([phone])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  expiresAt DateTime
+  token     String   @unique
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+}
+
+model Account {
+  id           String    @id @default(cuid())
+  userId       String
+  providerId   String // e.g., "credential", "google"
+  accountId    String // Provider-specific account ID
+  accessToken  String?   @db.Text
+  refreshToken String?   @db.Text
+  expiresAt    DateTime?
+  password     String?   @db.Text // For email/password auth
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+// ============================================
+// BUSINESS MODELS
+// ============================================
+
+model Animal {
+  id        String    @id @default(cuid())
+  name      String
+  species   Species
+  breed     String?
+  gender    Gender?
+  birthDate DateTime?
+  weight    Float? // in kg
+  notes     String?   @db.Text
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  // Relations
+  ownerId       String
+  owner         User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  healthEvents  HealthEvent[]
+  consultations Consultation[]
+
+  @@index([ownerId])
+  @@index([species])
+}
+
+model Consultation {
+  id          String             @id @default(cuid())
+  description String             @db.Text
+  status      ConsultationStatus @default(PENDIENTE)
+  priority    Priority           @default(MEDIA)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  // Relations
+  animalId String
+  animal   Animal @relation(fields: [animalId], references: [id], onDelete: Cascade)
+
+  ownerId String
+  owner   User   @relation("OwnerConsultations", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  vetId String?
+  vet   User?   @relation("VetConsultations", fields: [vetId], references: [id], onDelete: SetNull)
+
+  locationId String?   @unique
+  location   Location?
+
+  @@index([animalId])
+  @@index([ownerId])
+  @@index([vetId])
+  @@index([status])
+  @@index([priority])
+  @@index([createdAt])
+}
+
+model Location {
+  id        String            @id @default(cuid())
+  label     String? // e.g., "Finca Don Pedro"
+  precision LocationPrecision @default(REFERENCIA)
+  zone      ZoneType          @default(RURAL)
+
+  // GPS Coordinates (optional)
+  latitude  Float?
+  longitude Float?
+
+  // For rural areas with approximate zones
+  radiusMeters Int? // Radius for area-based locations
+
+  // Human-readable description
+  description String? @db.Text // e.g., "Después del puente, portón azul"
+
+  // Administrative divisions
+  locality String? // Town/village name
+  region   String? // State/department
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  consultationId String          @unique
+  consultation   Consultation    @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  media          LocationMedia[]
+
+  @@index([latitude, longitude])
+  @@index([zone])
+}
+
+model LocationMedia {
+  id        String   @id @default(cuid())
+  url       String
+  type      String // "image", "video"
+  caption   String?
+  createdAt DateTime @default(now())
+
+  // Relations
+  locationId String
+  location   Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@index([locationId])
+}
+
+model HealthEvent {
+  id          String    @id @default(cuid())
+  type        EventType
+  date        DateTime
+  description String?   @db.Text
+  medicament  String?
+  dosage      String?
+  nextDueDate DateTime? // For recurring events like vaccinations
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  animalId String
+  animal   Animal @relation(fields: [animalId], references: [id], onDelete: Cascade)
+
+  @@index([animalId])
+  @@index([type])
+  @@index([date])
+  @@index([nextDueDate])
+}
